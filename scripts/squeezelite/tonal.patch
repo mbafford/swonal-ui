@@ -1,0 +1,86 @@
+diff --git a/decode.c b/decode.c
+index e7620f2..4d73a2d 100644
+--- a/decode.c
++++ b/decode.c
+@@ -172,14 +172,10 @@ void decode_init(log_level level, const char *include_codecs, const char *exclud
+ 	if (!strstr(exclude_codecs, "aac")	&& (!include_codecs || (order_codecs = strstr(include_codecs, "aac"))))
+ 		sort_codecs((include_codecs ? order_codecs - include_codecs : i), register_faad());
+ #endif
+-	if (!strstr(exclude_codecs, "ogg")	&& (!include_codecs || (order_codecs = strstr(include_codecs, "ogg"))))
+-		sort_codecs((include_codecs ? order_codecs - include_codecs : i), register_vorbis());
+ #if OPUS
+ 	if (!strstr(exclude_codecs, "ops")	&& (!include_codecs || (order_codecs = strstr(include_codecs, "ops"))))
+ 		sort_codecs((include_codecs ? order_codecs - include_codecs : i), register_opus());
+ #endif
+-	if (!strstr(exclude_codecs, "flac") && (!include_codecs || (order_codecs = strstr(include_codecs, "flac"))))
+-		sort_codecs((include_codecs ? order_codecs - include_codecs : i), register_flac());
+ 	if (!strstr(exclude_codecs, "pcm")	&& (!include_codecs || (order_codecs = strstr(include_codecs, "pcm"))))
+ 		sort_codecs((include_codecs ? order_codecs - include_codecs : i), register_pcm());
+ 
+diff --git a/output_stdout.c b/output_stdout.c
+index 6ba4c86..91f3237 100644
+--- a/output_stdout.c
++++ b/output_stdout.c
+@@ -22,6 +22,7 @@
+ // Stdout output
+ 
+ #include "squeezelite.h"
++#include <math.h>
+ 
+ #define FRAME_BLOCK MAX_SILENCE_FRAMES
+ 
+@@ -181,3 +182,29 @@ void output_close_stdout(void) {
+ 
+ 	output_close_common();
+ }
++
++// swonal stdout-only backend stubs: let stdout be the sole compiled backend
++// (no ALSA/PortAudio/PulseAudio). Volume is applied in software via output.gainL/R.
++#if !ALSA && !PORTAUDIO && !PULSEAUDIO
++void list_devices(void) {
++	printf("Output devices:\n  -  - stdout (raw interleaved PCM)\n\n");
++}
++
++// The server uses a steep curve (25% is about -42 dB), meant for a player with no other volume.
++// Here Android applies the device volume afterwards, so halve the attenuation in dB.
++static unsigned volume_curve(unsigned gain) {
++	return gain >= FIXED_ONE ? FIXED_ONE : (unsigned)(sqrt((double)gain / FIXED_ONE) * FIXED_ONE);
++}
++
++void set_volume(unsigned left, unsigned right) {
++	LOG_DEBUG("setting internal gain left: %u right: %u", left, right);
++	LOCK;
++	output.gainL = volume_curve(left);
++	output.gainR = volume_curve(right);
++	UNLOCK;
++}
++
++bool test_open(const char *device, unsigned rates[], bool userdef_rates) {
++	return true;
++}
++#endif
+diff --git a/squeezelite.h b/squeezelite.h
+index a956bed..dc2a22e 100644
+--- a/squeezelite.h
++++ b/squeezelite.h
+@@ -79,7 +79,7 @@
+ #endif
+ 
+ #if LINUX && !defined(PORTAUDIO) && !defined(PULSEAUDIO)
+-#define ALSA       1
++#define ALSA       0
+ #else
+ #define ALSA       0
+ #endif
+@@ -742,6 +742,11 @@ void output_close_pulse(void);
+ // output_stdout.c
+ void output_init_stdout(log_level level, unsigned output_buf_size, char *params, unsigned rates[], unsigned rate_delay);
+ void output_close_stdout(void);
++#if !ALSA && !PORTAUDIO && !PULSEAUDIO
++void list_devices(void);
++void set_volume(unsigned left, unsigned right);
++bool test_open(const char *device, unsigned rates[], bool userdef_rates);
++#endif
+ 
+ // output_pack.c
+ void _scale_and_pack_frames(void *outputptr, s32_t *inputptr, frames_t cnt, s32_t gainL, s32_t gainR, u8_t flags, output_format format);

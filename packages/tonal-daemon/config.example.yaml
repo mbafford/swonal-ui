@@ -46,3 +46,18 @@ bluetooth:
   handle_right_mac: "AA:BB:CC:DD:EE:02"
   bar_control_mac: "AA:BB:CC:DD:EE:03"
   gatt_characteristic_uuid: "00002a37-0000-1000-8000-00805f9b34fb"
+
+# Music Assistant / Logitech Media Server player. The daemon supervises an on-device squeezelite
+# (stdout backend) that appears as a player named below; its PCM is relayed into the same kiosk
+# AudioTrack as Spotify Connect (one plays at a time). Needs /data/local/bin/squeezelite present.
+music_assistant:
+  enabled: true
+  # Music Assistant / LMS server address. Leave empty for SlimProto autodiscovery (UDP broadcast);
+  # set it to the server IP (recommended) if discovery is unreliable, e.g. "10.0.0.5".
+  server: ""
+  # Player name shown in Music Assistant.
+  player_name: "Tonal"
+  # Optional fixed MAC id so the server remembers this player across restarts, e.g. "02:00:54:4f:4e:01".
+  # mac: ""
+  # Sample rate advertised to the server; the kiosk AudioTrack is 44.1kHz so the server resamples to it.
+  output_rate: 44100

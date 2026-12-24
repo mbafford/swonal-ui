@@ -25,6 +25,7 @@ except ImportError:
 from src.ble_handles import BLEHandleManager
 from src.motor_bridge import ModeSwitchEngageRefused
 from src.librespot_bridge import LibrespotBridge
+from src.squeezelite_bridge import SqueezeliteBridge
 from src.mode_switcher import ModeSwitcher
 from src.motor_bridge import (
     ButtonEngageHeld,
@@ -50,6 +51,7 @@ motor: Optional[MotorBridge] = None
 ble: Optional[BLEHandleManager] = None
 switcher: Optional[ModeSwitcher] = None
 librespot: Optional[LibrespotBridge] = None
+squeezelite: Optional[SqueezeliteBridge] = None
 _cli_mock_override: Optional[bool] = None
 
 
@@ -344,6 +346,8 @@ async def lifespan(_: FastAPI):
         # Each step runs even if the one before it raised or was cancelled: the BLE teardown, then
         # the motor's release (its disengage), then the record drain.
         try:
+            if squeezelite is not None:
+                await squeezelite.stop()
             if librespot is not None:
                 await librespot.stop()
         finally:
@@ -361,8 +365,8 @@ async def lifespan(_: FastAPI):
 
 
 async def _start_services() -> None:
-    """Bring up the motor, then BLE handles and librespot (see lifespan())."""
-    global librespot
+    """Bring up the motor, then BLE handles, librespot, and the Music Assistant player (see lifespan())."""
+    global librespot, squeezelite
     try:
         await motor.initialize(startup=True)
     except DisengageNotConfirmedError as exc:
@@ -380,6 +384,20 @@ async def _start_services() -> None:
     await ble.start()
     librespot = LibrespotBridge(mock_mode=motor.mock_mode)
     await librespot.start()
+
+    # Music Assistant / LMS player: squeezelite (stdout backend) feeding the same PCM relay as
+    # librespot. On by default; absent binary or mock mode just leaves it in standby.
+    ma_cfg = (motor.config.get("music_assistant") if motor is not None else None) or {}
+    if ma_cfg.get("enabled", True):
+        squeezelite = SqueezeliteBridge(
+            pcm_sink=librespot,
+            server=ma_cfg.get("server"),
+            player_name=ma_cfg.get("player_name", "Tonal"),
+            mac=ma_cfg.get("mac"),
+            output_rate=int(ma_cfg.get("output_rate", 44100)),
+            mock_mode=motor.mock_mode,
+        )
+        await squeezelite.start()
 
 
 app = FastAPI(title="Swonal Tonal Hardware Daemon", lifespan=lifespan)
@@ -880,6 +898,14 @@ async def route_spotify_auth(req: SpotifyAuthRequest):
     return await librespot.restart_process(
         access_token=req.access_token, clear_credentials=req.reset
     )
+
+
+@app.get("/api/music/status")
+async def route_music_status():
+    """Status of the Music Assistant / LMS squeezelite player."""
+    if squeezelite is None:
+        return {"running": False, "enabled": False, "player_name": None, "connected": False}
+    return {"enabled": True, **(await squeezelite.get_status_async())}
 
 
 @app.post("/api/spotify/wake")
