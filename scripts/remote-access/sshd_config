@@ -1,0 +1,21 @@
+# Key-only root SSH for the Tonal. Installed by install.sh; started by 97-swonal-remote.sh.
+Port 8022
+AddressFamily inet
+HostKey /data/swonal/remote/ssh_host_ed25519_key
+PidFile /data/swonal/remote/sshd.pid
+AuthorizedKeysFile /data/swonal/remote/authorized_keys
+AllowUsers root
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+PasswordAuthentication no
+ChallengeResponseAuthentication no
+PermitEmptyPasswords no
+MaxAuthTries 3
+# /data's ancestors are owned by system, which StrictModes rejects; the key dir itself is 0700 root.
+StrictModes no
+X11Forwarding no
+AllowAgentForwarding no
+# Drop sessions left half-open by a Wi-Fi dropout.
+ClientAliveInterval 30
+ClientAliveCountMax 4
+Subsystem sftp internal-sftp
