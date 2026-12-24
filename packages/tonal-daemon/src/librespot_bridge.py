@@ -22,6 +22,12 @@ logger = logging.getLogger("tonal-daemon.librespot")
 # safety function, so librespot goes back to the default and stays killable.
 DEFAULT_OOM_SCORE_ADJ = 0
 
+# The kiosk AudioTrack (the PCM relay client on :41478) plays one interleaved stream, so only one
+# audio source may write to it at a time. librespot (Spotify Connect) and the Music Assistant
+# squeezelite player both feed the same relay: whichever is actively producing audio owns the
+# output, and another source takes over only after the current one has been silent this long.
+SOURCE_HANDOVER_SILENCE_S = 1.0
+
 
 async def _to_thread(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     if hasattr(asyncio, "to_thread"):
@@ -72,6 +78,10 @@ class LibrespotBridge:
         self.process: Optional[asyncio.subprocess.Process] = None
         self.pcm_server: Optional[asyncio.AbstractServer] = None
         self.clients: set[asyncio.StreamWriter] = set()
+        # Arbitration across audio sources sharing the kiosk AudioTrack relay (see
+        # SOURCE_HANDOVER_SILENCE_S). None until the first source writes.
+        self.active_source: Optional[str] = None
+        self.active_source_ts: float = 0.0
         self.authenticated_user: Optional[str] = None
         self.last_error: Optional[str] = None
         self.bytes_streamed: int = 0
@@ -337,26 +347,45 @@ class LibrespotBridge:
                     break
                 self.bytes_streamed += len(chunk)
                 self.last_audio_ts = time.time()
-                if not self.clients:
-                    continue
-                stale: list[asyncio.StreamWriter] = []
-                for writer in list(self.clients):
-                    try:
-                        writer.write(chunk)
-                        if writer.transport.get_write_buffer_size() > 65536:
-                            await asyncio.wait_for(writer.drain(), timeout=0.15)
-                    except Exception:
-                        stale.append(writer)
-                for writer in stale:
-                    self.clients.discard(writer)
-                    try:
-                        writer.close()
-                    except Exception:
-                        pass
+                await self.write_pcm(chunk, source="librespot")
         except asyncio.CancelledError:
             pass
         except Exception as exc:
             logger.debug("PCM stdout pump ended: %s", exc)
+
+    async def write_pcm(self, chunk: bytes, source: str = "librespot") -> None:
+        """Relay one chunk of 44.1kHz S16LE stereo PCM to the kiosk AudioTrack client(s).
+
+        Shared by every audio source (librespot here, the Music Assistant squeezelite player via
+        SqueezeliteBridge). Only the source that currently owns the output is relayed; another
+        source takes over once the active one has been silent for SOURCE_HANDOVER_SILENCE_S, so the
+        two never interleave into the single AudioTrack stream.
+        """
+        if not self.clients:
+            return
+        now = time.time()
+        if (
+            self.active_source is not None
+            and self.active_source != source
+            and (now - self.active_source_ts) <= SOURCE_HANDOVER_SILENCE_S
+        ):
+            return  # another source currently owns the kiosk output
+        self.active_source = source
+        self.active_source_ts = now
+        stale: list[asyncio.StreamWriter] = []
+        for writer in list(self.clients):
+            try:
+                writer.write(chunk)
+                if writer.transport.get_write_buffer_size() > 65536:
+                    await asyncio.wait_for(writer.drain(), timeout=0.15)
+            except Exception:
+                stale.append(writer)
+        for writer in stale:
+            self.clients.discard(writer)
+            try:
+                writer.close()
+            except Exception:
+                pass
 
     async def _pump_stderr(self) -> None:
         """Parse librespot stderr logs to detect authentication, playback events, and credential errors."""
