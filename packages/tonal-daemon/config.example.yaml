@@ -61,3 +61,6 @@ music_assistant:
   # mac: ""
   # Sample rate advertised to the server; the kiosk AudioTrack is 44.1kHz so the server resamples to it.
   output_rate: 44100
+  # Music Assistant's stream port, used for track names, artwork and transport buttons on the kiosk.
+  # Needs `server` set above.
+  stream_port: 8097

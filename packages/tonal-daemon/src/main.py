@@ -14,7 +14,7 @@ from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 try:
@@ -25,6 +25,7 @@ except ImportError:
 from src.ble_handles import BLEHandleManager
 from src.motor_bridge import ModeSwitchEngageRefused
 from src.librespot_bridge import LibrespotBridge
+from src.music_assistant_remote import DEFAULT_STREAM_PORT, MusicAssistantRemote, wlan_mac
 from src.squeezelite_bridge import SqueezeliteBridge
 from src.mode_switcher import ModeSwitcher
 from src.motor_bridge import (
@@ -52,12 +53,17 @@ ble: Optional[BLEHandleManager] = None
 switcher: Optional[ModeSwitcher] = None
 librespot: Optional[LibrespotBridge] = None
 squeezelite: Optional[SqueezeliteBridge] = None
+music_remote: Optional[MusicAssistantRemote] = None
 _cli_mock_override: Optional[bool] = None
 
 
 class SpotifyAuthRequest(BaseModel):
     access_token: Optional[str] = None
     reset: bool = False
+
+
+class MusicControlRequest(BaseModel):
+    action: str
 
 
 class MaintenanceLockRequest(BaseModel):
@@ -366,7 +372,7 @@ async def lifespan(_: FastAPI):
 
 async def _start_services() -> None:
     """Bring up the motor, then BLE handles, librespot, and the Music Assistant player (see lifespan())."""
-    global librespot, squeezelite
+    global librespot, squeezelite, music_remote
     try:
         await motor.initialize(startup=True)
     except DisengageNotConfirmedError as exc:
@@ -398,6 +404,14 @@ async def _start_services() -> None:
             mock_mode=motor.mock_mode,
         )
         await squeezelite.start()
+        # Track details need the server's address: autodiscovery only tells squeezelite.
+        player_id = squeezelite.mac or wlan_mac()
+        if squeezelite.server and player_id and not motor.mock_mode:
+            music_remote = MusicAssistantRemote(
+                squeezelite.server,
+                player_id,
+                int(ma_cfg.get("stream_port", DEFAULT_STREAM_PORT)),
+            )
 
 
 app = FastAPI(title="Swonal Tonal Hardware Daemon", lifespan=lifespan)
@@ -908,6 +922,33 @@ async def route_music_status():
     return {"enabled": True, **(await squeezelite.get_status_async())}
 
 
+@app.get("/api/music/now-playing")
+def route_music_now_playing():
+    """What Music Assistant is playing on this Tonal (sync route: runs in a worker thread)."""
+    return music_remote.now_playing() if music_remote is not None else {"configured": False, "active": False}
+
+
+@app.post("/api/music/control")
+def route_music_control(req: MusicControlRequest):
+    if music_remote is None:
+        raise HTTPException(status_code=503, detail="Music Assistant isn't configured")
+    try:
+        music_remote.control(req.action)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Music Assistant didn't answer: {exc}")
+    return music_remote.now_playing()
+
+
+@app.get("/api/music/artwork")
+def route_music_artwork():
+    art = music_remote.artwork() if music_remote is not None else None
+    if art is None:
+        raise HTTPException(status_code=404, detail="No artwork")
+    return Response(content=art[0], media_type=art[1])
+
+
 @app.post("/api/spotify/wake")
 async def route_spotify_wake():
     if librespot is None:
@@ -963,6 +1004,11 @@ async def route_adb_reset(request: Request):
     return {"status": "ok", "restarted": True}
 
 
+def _log_access(record: logging.LogRecord) -> bool:
+    """Leave the kiosk's now-playing poll (every 2 s, all day) out of the access log."""
+    return "/api/music/now-playing" not in record.getMessage()
+
+
 def entry_point() -> None:
     global _cli_mock_override
     parser = argparse.ArgumentParser(description="swonal-ui Hardware Daemon")
@@ -978,6 +1024,8 @@ def entry_point() -> None:
     port = int(os.getenv("DAEMON_PORT", config.get("daemon", {}).get("port", 8765)))
 
     import uvicorn
+
+    logging.getLogger("uvicorn.access").addFilter(_log_access)
 
     from src.log_rotation import start_log_rotation
 
