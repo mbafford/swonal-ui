@@ -74,6 +74,8 @@ class LibrespotBridge:
         self.zeroconf_port = zeroconf_port
         self.pcm_port = pcm_port
         self.mock_mode = mock_mode
+        # False: never run librespot, but still serve the PCM relay other players use.
+        self.enabled = True
 
         self.process: Optional[asyncio.subprocess.Process] = None
         self.pcm_server: Optional[asyncio.AbstractServer] = None
@@ -167,9 +169,10 @@ class LibrespotBridge:
         except Exception as exc:
             logger.warning("Could not bind PCM server on :%d: %s", self.pcm_port, exc)
 
-        if self.mock_mode or not os.path.exists(self.binary_path):
+        if self.mock_mode or not self.enabled or not os.path.exists(self.binary_path):
             logger.info(
-                "Librespot binary not at %s (mock_mode=%s); running in standby.",
+                "Librespot not started (enabled=%s, binary=%s, mock_mode=%s); running in standby.",
+                self.enabled,
                 self.binary_path,
                 self.mock_mode,
             )
@@ -267,7 +270,7 @@ class LibrespotBridge:
                 pass
             self.authenticated_user = None
 
-        if self.mock_mode or not os.path.exists(self.binary_path):
+        if self.mock_mode or not self.enabled or not os.path.exists(self.binary_path):
             if access_token:
                 self.authenticated_user = "mock-spotify-user"
             return await self.get_status_async()
@@ -452,7 +455,7 @@ class LibrespotBridge:
         try:
             while not self._stopping:
                 await asyncio.sleep(5.0)
-                if self._stopping or self.mock_mode or not os.path.exists(self.binary_path):
+                if self._stopping or self.mock_mode or not self.enabled or not os.path.exists(self.binary_path):
                     continue
                 current_ip = await _to_thread(self.detect_wlan_ip)
                 if self.process is None or self.process.returncode is not None:

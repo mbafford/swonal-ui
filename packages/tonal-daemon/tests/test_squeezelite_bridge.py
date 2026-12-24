@@ -10,6 +10,27 @@ from src.librespot_bridge import LibrespotBridge
 from src.squeezelite_bridge import PCM_LEAD_S, SILENCE_HOLD_S, SqueezeliteBridge
 
 
+async def test_disabled_librespot_never_starts_but_keeps_the_relay(tmp_path):
+    """Music Assistant plays through librespot's relay, so turning Spotify off must leave it up."""
+    binary = tmp_path / "librespot"
+    binary.write_text("#!/bin/sh\nsleep 60\n")
+    binary.chmod(0o755)
+    bridge = LibrespotBridge(binary_path=str(binary), cache_dir=str(tmp_path / "cache"), pcm_port=0)
+    bridge.enabled = False
+
+    async def no_kill():
+        pass
+
+    bridge._kill_process = no_kill  # it runs pkill, which would reach past this test
+    await bridge.start()
+    try:
+        assert bridge.pcm_server is not None
+        await bridge.restart_process()  # what /api/spotify/wake and /auth call
+        assert bridge.process is None
+    finally:
+        await bridge.stop()
+
+
 class RecordingSink:
     def __init__(self):
         self.data = bytearray()

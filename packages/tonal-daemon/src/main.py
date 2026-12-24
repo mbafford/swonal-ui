@@ -389,6 +389,7 @@ async def _start_services() -> None:
         logger.critical("Daemon starting with the motor link lost: %s", exc)
     await ble.start()
     librespot = LibrespotBridge(mock_mode=motor.mock_mode)
+    librespot.enabled = bool((motor.config.get("spotify") or {}).get("enabled", True))
     await librespot.start()
 
     # Music Assistant / LMS player: squeezelite (stdout backend) feeding the same PCM relay as
