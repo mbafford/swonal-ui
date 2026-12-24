@@ -25,6 +25,7 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
+import com.swonal.kiosk.model.MusicAssistantNowPlaying
 import com.swonal.kiosk.model.User
 import android.widget.SeekBar
 import android.widget.TextView
@@ -1222,6 +1223,8 @@ class MainActivity : AppCompatActivity() {
             if (repo.uiStateFlow.value.authRequired) return@setOnClickListener
             if (app.mediaStageController.stateFlow.value.isActive) {
                 app.mediaStageController.previous(allowExpand = !repo.isWeightCurrentlyEngaged())
+            } else if (repo.uiStateFlow.value.musicAssistant != null) {
+                repo.controlMusicAssistant("previous")
             } else {
                 repo.musicPrevious()
             }
@@ -1230,6 +1233,8 @@ class MainActivity : AppCompatActivity() {
             if (repo.uiStateFlow.value.authRequired) return@setOnClickListener
             if (app.mediaStageController.stateFlow.value.isActive) {
                 app.mediaStageController.togglePlayPause()
+            } else if (repo.uiStateFlow.value.musicAssistant != null) {
+                repo.controlMusicAssistant(if (repo.uiStateFlow.value.musicAssistant?.isPlaying == true) "pause" else "play")
             } else {
                 repo.toggleMusicPlayPause()
             }
@@ -1238,6 +1243,8 @@ class MainActivity : AppCompatActivity() {
             if (repo.uiStateFlow.value.authRequired) return@setOnClickListener
             if (app.mediaStageController.stateFlow.value.isActive) {
                 app.mediaStageController.next(allowExpand = !repo.isWeightCurrentlyEngaged())
+            } else if (repo.uiStateFlow.value.musicAssistant != null) {
+                repo.controlMusicAssistant("next")
             } else {
                 repo.musicNext()
             }
@@ -2679,8 +2686,11 @@ class MainActivity : AppCompatActivity() {
         val showRow = audioMode == CardMode.SHOWN
         val nativeMedia = app.mediaStageController.stateFlow.value
         val hasNativeMedia = nativeMedia.isActive || !nativeMedia.error.isNullOrBlank()
-        val hasError = (ui.musicConfigured && !ui.musicError.isNullOrBlank()) || !nativeMedia.error.isNullOrBlank()
-        binding.musicDock.visibility = if (showRow || hasError || nativeMedia.isActive) View.VISIBLE else View.GONE
+        val assistant = ui.musicAssistant.takeUnless { hasNativeMedia }
+        val hasError = ((ui.musicConfigured || assistant != null) && !ui.musicError.isNullOrBlank()) || !nativeMedia.error.isNullOrBlank()
+        binding.musicDock.visibility = if (showRow || hasError || nativeMedia.isActive || assistant != null) View.VISIBLE else View.GONE
+        // The picker opens Spotify playlists, which Music Assistant's queue has nothing to do with.
+        binding.btnMusicPicker.visibility = if (assistant != null) View.GONE else View.VISIBLE
         if (audioPopup?.isShowing != true) {
             binding.deviceVolumeRow.visibility = if (showRow) View.VISIBLE else View.GONE
         }
@@ -2732,6 +2742,10 @@ class MainActivity : AppCompatActivity() {
             }
             binding.ivMuteChimes.setImageResource(if (ui.soundMuted) R.drawable.ic_volume_x else R.drawable.ic_activity)
             binding.ivMuteChimes.setColorFilter(if (ui.soundMuted) currentPalette.textMuted else currentPalette.accentInk)
+            return
+        }
+        if (assistant != null) {
+            renderMusicAssistant(assistant, ui)
             return
         }
         binding.musicPlayerRow.visibility = View.GONE
@@ -2798,6 +2812,51 @@ class MainActivity : AppCompatActivity() {
             binding.tvVolumePct.text = "$vol%"
         }
 
+        binding.ivMuteChimes.setImageResource(if (ui.soundMuted) R.drawable.ic_volume_x else R.drawable.ic_activity)
+        binding.ivMuteChimes.setColorFilter(if (ui.soundMuted) currentPalette.textMuted else currentPalette.accentInk)
+    }
+
+    private fun renderMusicAssistant(track: MusicAssistantNowPlaying, ui: KioskUiState) {
+        binding.musicPlayerRow.visibility = View.VISIBLE
+        binding.musicErrorRow.visibility = if (ui.musicError.isNullOrBlank()) View.GONE else View.VISIBLE
+        binding.tvMusicError.text = ui.musicError
+        binding.tvTrackTitle.text = when {
+            track.active -> track.title.ifBlank { "Music Assistant" }
+            track.available -> "Nothing playing"
+            else -> "Music Assistant unavailable"
+        }
+        binding.tvTrackSubtitle.text = listOf(track.artist, track.album)
+            .filter { it.isNotBlank() }
+            .joinToString(" • ")
+            .ifBlank {
+                when {
+                    track.active -> "Music Assistant"
+                    track.available -> "Tap play, or choose music in Music Assistant"
+                    else -> "Check the server and the Tonal's Wi-Fi"
+                }
+            }
+        binding.tvDuckedBadge.visibility = View.GONE
+        binding.musicProgressBar.progress = if (track.durationMs > 0L) {
+            ((track.positionMs * 1000L) / track.durationMs).toInt().coerceIn(0, 1000)
+        } else 0
+        if (track.artwork != lastAlbumArtUrl) {
+            lastAlbumArtUrl = track.artwork
+            if (track.artwork != null) {
+                binding.ivAlbumArt.visibility = View.VISIBLE
+                // From the local daemon, which mediaArtworkImageLoader blocks on purpose.
+                binding.ivAlbumArt.load(track.artwork) { crossfade(true) }
+            } else {
+                binding.ivAlbumArt.visibility = View.GONE
+            }
+        }
+        binding.ivMusicPlayPause.setImageResource(if (track.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+        fun enable(button: View, enabled: Boolean) {
+            button.alpha = if (enabled) 1.0f else 0.40f
+            button.isEnabled = enabled
+        }
+        enable(binding.btnMusicPrev, track.active)
+        enable(binding.btnMusicPlayPause, track.available)
+        enable(binding.btnMusicNext, track.active)
         binding.ivMuteChimes.setImageResource(if (ui.soundMuted) R.drawable.ic_volume_x else R.drawable.ic_activity)
         binding.ivMuteChimes.setColorFilter(if (ui.soundMuted) currentPalette.textMuted else currentPalette.accentInk)
     }

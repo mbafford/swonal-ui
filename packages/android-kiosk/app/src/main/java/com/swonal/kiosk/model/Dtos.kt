@@ -585,6 +585,25 @@ data class MusicPlaybackState(
     val isConnected: Boolean = false
 )
 
+/** What Music Assistant is playing on this Tonal, as the local daemon reports it (`/api/music/now-playing`). */
+@Serializable
+data class MusicAssistantNowPlaying(
+    /** The daemon has a Music Assistant server set up. */
+    val configured: Boolean = false,
+    /** The server answers and knows this Tonal. */
+    val available: Boolean = false,
+    /** Playing or paused; false with nothing on. */
+    val active: Boolean = false,
+    @SerialName("is_playing") val isPlaying: Boolean = false,
+    val title: String = "",
+    val artist: String = "",
+    val album: String = "",
+    @SerialName("position_ms") val positionMs: Long = 0L,
+    @SerialName("duration_ms") val durationMs: Long = 0L,
+    /** Absolute once it leaves [com.swonal.kiosk.music.LocalMusicAssistantClient]; the daemon sends a path. */
+    val artwork: String? = null
+)
+
 @Serializable
 data class MusicProviderCapabilities(
     val supportsConnectDevices: Boolean = false,

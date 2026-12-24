@@ -24,6 +24,7 @@ import com.swonal.kiosk.model.*
 import com.swonal.kiosk.ui.history.CelebrationGuard
 import com.swonal.kiosk.ui.history.PrCelebration
 import com.swonal.kiosk.music.LocalLanMusicProviders
+import com.swonal.kiosk.music.LocalMusicAssistantClient
 import com.swonal.kiosk.music.LocalSpotifyController
 import com.swonal.kiosk.receiver.MotorBootOutcome
 import com.swonal.kiosk.social.LocalNostrSwocialEngine
@@ -157,6 +158,8 @@ data class KioskUiState(
     val compositeModesSupported: Boolean = false,
     val musicProviders: List<MusicProviderInfo> = emptyList(),
     val musicState: MusicPlaybackState = MusicPlaybackState(),
+    /** Music Assistant on this Tonal, playing or not; null when it isn't set up. Independent of the lifter's provider. */
+    val musicAssistant: MusicAssistantNowPlaying? = null,
     val musicDevices: List<MusicDevice> = emptyList(),
     val musicPlaylists: List<MusicPlaylist> = emptyList(),
     val favoritePlaylistIds: Set<String> = emptySet(),
@@ -1152,6 +1155,9 @@ class SwonalRepository(
 
     val localSpotify: LocalSpotifyController = LocalSpotifyController(localDb, localDaemon, scope, tlsConfig)
     val localLanMusic: LocalLanMusicProviders = LocalLanMusicProviders(localDb, secretCipher, localHaClient, tlsConfig)
+    private val localMusicAssistant = LocalMusicAssistantClient {
+        SwonalPreferences.normalizeLoopbackDaemonUrl(prefs.localDaemonUrl)
+    }
 
     val cloudSyncManager: com.swonal.kiosk.sync.CloudSyncManager = com.swonal.kiosk.sync.CloudSyncManager(
         db = localDb,
@@ -2019,6 +2025,7 @@ class SwonalRepository(
     private var restTimerJob: Job? = null
     @Volatile
     private var musicPollJob: Job? = null
+    private var musicAssistantPollJob: Job? = null
     @Volatile
     private var prBannerJob: Job? = null
     @Volatile
@@ -2217,6 +2224,7 @@ class SwonalRepository(
 
         startRestTimerLoop()
         startMusicPollLoop()
+        startMusicAssistantPollLoop()
         scope.launch { bootstrapAndConnect() }
     }
 
@@ -2239,11 +2247,13 @@ class SwonalRepository(
         wsPingJob?.cancel()
         restTimerJob?.cancel()
         musicPollJob?.cancel()
+        musicAssistantPollJob?.cancel()
         prBannerJob?.cancel()
         wsReconnectJob = null
         wsPingJob = null
         restTimerJob = null
         musicPollJob = null
+        musicAssistantPollJob = null
         prBannerJob = null
         serverWs?.close(1000, "App stopping")
         serverWs = null
@@ -4377,6 +4387,20 @@ class SwonalRepository(
                     runCatching { fetchMusicStateForProvider(ui.preferredMusicProvider, uid) }
                         .onSuccess { st -> _uiStateFlow.update { it.copy(musicState = st) } }
                 }
+            }
+        }
+    }
+
+    /** Playback starts from Music Assistant, not here, so this polls whether or not anything is playing. */
+    private fun startMusicAssistantPollLoop() {
+        musicAssistantPollJob?.cancel()
+        musicAssistantPollJob = scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                if (uiActive.get()) {
+                    val playing = localMusicAssistant.nowPlaying()
+                    _uiStateFlow.update { it.copy(musicAssistant = playing) }
+                }
+                delay(2000L)
             }
         }
     }
@@ -13719,6 +13743,16 @@ class SwonalRepository(
             }
         }
         return local
+    }
+
+    /** play, pause, next or previous on the Music Assistant player. */
+    fun controlMusicAssistant(action: String) {
+        if (_uiStateFlow.value.authRequired) return
+        scope.launch {
+            localMusicAssistant.control(action)
+                .onSuccess { st -> _uiStateFlow.update { it.copy(musicAssistant = st) } }
+                .onFailure { err -> _uiStateFlow.update { it.copy(musicError = err.message ?: "Music command failed") } }
+        }
     }
 
     fun toggleMusicPlayPause() {
