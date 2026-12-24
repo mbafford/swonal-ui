@@ -412,6 +412,7 @@ async def _start_services() -> None:
                 squeezelite.server,
                 player_id,
                 int(ma_cfg.get("stream_port", DEFAULT_STREAM_PORT)),
+                only_source=bool(ma_cfg.get("only_source", False)),
             )
 
 

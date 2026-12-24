@@ -53,9 +53,11 @@ class MusicAssistantRemote:
         server: str,
         player_id: str,
         port: int = DEFAULT_STREAM_PORT,
+        only_source: bool = False,
     ) -> None:
         self.url = f"http://{server}:{port}/jsonrpc.js"
         self.player_id = player_id
+        self.only_source = only_source
         self._lock = threading.Lock()
         self._status: dict = self._idle(available=False)
         self._next_fetch = 0.0
@@ -67,7 +69,8 @@ class MusicAssistantRemote:
         return {**self._base(available), "active": False}
 
     def _base(self, available: bool) -> dict:
-        return {"configured": True, "available": available}
+        # only_source: the kiosk hides its other media entry points.
+        return {"configured": True, "available": available, "only_source": self.only_source}
 
     def _request(self, command: list) -> dict:
         body = json.dumps(

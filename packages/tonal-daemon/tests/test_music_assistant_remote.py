@@ -97,6 +97,11 @@ def test_play_resumes_or_restarts_the_queue(server, mode, command):
     assert server.commands[-1][1] == command
 
 
+def test_only_source_is_reported(server):
+    r = MusicAssistantRemote("127.0.0.1", "aa:bb", server.server_port, only_source=True)
+    assert r.now_playing()["only_source"] is True
+
+
 def test_artwork(server):
     r = remote(server)
     assert r.artwork() is None  # nothing reported yet

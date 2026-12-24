@@ -592,6 +592,8 @@ data class MusicAssistantNowPlaying(
     val configured: Boolean = false,
     /** The server answers and knows this Tonal. */
     val available: Boolean = false,
+    /** Music Assistant is the only media source wanted: hide the kiosk's other ones. */
+    @SerialName("only_source") val onlySource: Boolean = false,
     /** Playing or paused; false with nothing on. */
     val active: Boolean = false,
     @SerialName("is_playing") val isPlaying: Boolean = false,

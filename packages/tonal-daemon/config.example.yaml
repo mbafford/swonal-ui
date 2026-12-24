@@ -64,6 +64,8 @@ music_assistant:
   # Music Assistant's stream port, used for track names, artwork and transport buttons on the kiosk.
   # Needs `server` set above.
   stream_port: 8097
+  # true: Music Assistant is the only media source, so the kiosk hides its Media button.
+  only_source: false
 
 # Spotify Connect speaker (librespot). false: never run it. Spotify can still play through Music Assistant.
 spotify:

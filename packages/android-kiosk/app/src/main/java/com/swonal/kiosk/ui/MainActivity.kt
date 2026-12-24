@@ -2691,6 +2691,7 @@ class MainActivity : AppCompatActivity() {
         binding.musicDock.visibility = if (showRow || hasError || nativeMedia.isActive || assistant != null) View.VISIBLE else View.GONE
         // The picker opens Spotify playlists, which Music Assistant's queue has nothing to do with.
         binding.btnMusicPicker.visibility = if (assistant != null) View.GONE else View.VISIBLE
+        binding.btnNativeMedia.visibility = if (assistant?.onlySource == true) View.GONE else View.VISIBLE
         if (audioPopup?.isShowing != true) {
             binding.deviceVolumeRow.visibility = if (showRow) View.VISIBLE else View.GONE
         }

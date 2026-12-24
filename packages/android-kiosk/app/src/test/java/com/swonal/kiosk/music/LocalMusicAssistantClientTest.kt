@@ -42,9 +42,9 @@ class LocalMusicAssistantClientTest {
 
     @Test
     fun `set up with nothing playing is kept, so the bar can offer play`() = runBlocking {
-        daemon.enqueue(MockResponse().setBody("""{"configured":true,"available":true,"active":false}"""))
+        daemon.enqueue(MockResponse().setBody("""{"configured":true,"available":true,"only_source":true,"active":false}"""))
         val idle = client.nowPlaying()!!
-        assertTrue(idle.available && !idle.active)
+        assertTrue(idle.available && idle.onlySource && !idle.active)
     }
 
     @Test
